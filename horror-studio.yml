@@ -1,0 +1,16 @@
+
+name: AI Horror Studio
+
+on:
+  workflow_dispatch:
+
+jobs:
+  system-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Welcome
+        run: |
+          echo "AI Horror Studio started successfully"
+          echo "Arabic and English channels are planned"
+          echo "System is ready for the next stage"
