@@ -1,9 +1,13 @@
+
 name: AI Horror Studio
 
 on:
   workflow_dispatch:
   schedule:
     - cron: "0 18 * * *"
+
+permissions:
+  contents: write
 
 jobs:
   generate-story:
@@ -25,3 +29,15 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: python story_generator.py
+
+      - name: Save generated stories
+        run: |
+          git config user.name "AI Horror Studio"
+          git config user.email "actions@github.com"
+          git add stories/
+          if ! git diff --cached --quiet; then
+            git commit -m "Add generated horror story"
+            git push
+          else
+            echo "No new stories to save"
+          fi
