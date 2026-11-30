@@ -23,21 +23,24 @@ jobs:
           python-version: "3.11"
 
       - name: Install requirements
-        run: pip install requests
+        run: pip install requests edge-tts
 
       - name: Generate horror story
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: python story_generator.py
 
-      - name: Save generated stories
+      - name: Generate voice
+        run: python voice_generator.py
+
+      - name: Save stories and audio
         run: |
           git config user.name "AI Horror Studio"
           git config user.email "actions@github.com"
-          git add stories/
+          git add stories/ audio/
           if ! git diff --cached --quiet; then
-            git commit -m "Add generated horror story"
+            git commit -m "Generate horror story and voice"
             git push
           else
-            echo "No new stories to save"
+            echo "No new files to save"
           fi
