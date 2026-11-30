@@ -28,7 +28,9 @@ jobs:
           sudo apt-get install -y ffmpeg
 
       - name: Install Python requirements
-        run: pip install requests edge-tts Pillow
+        run: |
+          pip install requests edge-tts Pillow
+          pip install google-api-python-client google-auth google-auth-httplib2
 
       - name: Generate horror story
         env:
@@ -41,13 +43,20 @@ jobs:
       - name: Generate video
         run: python video_generator.py
 
-      - name: Save stories, audio and videos
+      - name: Upload video to YouTube
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: python youtube_uploader.py
+
+      - name: Save project files
         run: |
           git config user.name "AI Horror Studio"
           git config user.email "actions@github.com"
           git add stories/ audio/ videos/ scene_images/
           if ! git diff --cached --quiet; then
-            git commit -m "Generate horror story, voice and video"
+            git commit -m "Generate and upload horror video"
             git push
           else
             echo "No new files to save"
