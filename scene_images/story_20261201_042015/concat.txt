@@ -1,0 +1,6 @@
+file '/home/runner/work/ai-horror-studio/ai-horror-studio/scene_images/story_20261201_042015/segment_01.mp4'
+file '/home/runner/work/ai-horror-studio/ai-horror-studio/scene_images/story_20261201_042015/segment_02.mp4'
+file '/home/runner/work/ai-horror-studio/ai-horror-studio/scene_images/story_20261201_042015/segment_03.mp4'
+file '/home/runner/work/ai-horror-studio/ai-horror-studio/scene_images/story_20261201_042015/segment_04.mp4'
+file '/home/runner/work/ai-horror-studio/ai-horror-studio/scene_images/story_20261201_042015/segment_05.mp4'
+file '/home/runner/work/ai-horror-studio/ai-horror-studio/scene_images/story_20261201_042015/segment_06.mp4'
