@@ -12,14 +12,9 @@ from PIL import Image
 
 
 FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+VIDEO_MODEL = "pruna/p-video"
 
-VIDEO_MODEL = "xai/grok-imagine-video-1.5-preview"
-
-BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}"
-
-VIDEO_URL = BASE_URL + "/ai/run"
-
-IMAGE_URL = BASE_URL + "/images/v1"
+BASE_URL = "https://api.cloudflare.com/client/v4/accounts"
 
 
 def get_credentials():
@@ -28,22 +23,22 @@ def get_credentials():
 
     if not account_id or not api_token:
         raise RuntimeError(
-            "Missing Cloudflare account credentials."
+            "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN"
         )
 
     return account_id, api_token
 
 
-def headers():
+def get_headers():
     _, token = get_credentials()
 
     return {
-        "Authorization": f"Bearer {token}"
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
     }
 
 
 def generate_scene_image(scene, output):
-
     account_id, _ = get_credentials()
 
     description = str(
@@ -52,28 +47,30 @@ def generate_scene_image(scene, output):
 
     if not description:
         raise ValueError(
-            f"Scene {scene.get('scene')} has no description"
+            f"Scene {scene.get('scene')} has no visual_description"
         )
 
     style = (
-        "Photorealistic cinematic horror movie still. "
-        "Vertical 9:16 composition. "
-        "Realistic human characters and environments. "
-        "Dark cinematic lighting, realistic textures, "
-        "professional horror cinematography. "
-        "No captions, no text, no logos."
+        "Photorealistic cinematic horror movie scene, "
+        "vertical composition, realistic characters and "
+        "environment, dramatic practical lighting, "
+        "atmospheric shadows, professional movie cinematography. "
+        "Show only the described scene. "
+        "No captions, text, letters, logos, borders, "
+        "collage, or split screen. "
     )
 
     prompt = (
-        style + " Scene description: " + description
+        style + "Scene description: " + description
     )[:2048]
 
+    url = (
+        f"{BASE_URL}/{account_id}/ai/run/{FLUX_MODEL}"
+    )
+
     response = requests.post(
-        f"{BASE_URL.format(account_id=account_id)}/ai/run/{FLUX_MODEL}",
-        headers={
-            **headers(),
-            "Content-Type": "application/json",
-        },
+        url,
+        headers=get_headers(),
         json={
             "prompt": prompt,
             "steps": 4,
@@ -83,15 +80,24 @@ def generate_scene_image(scene, output):
 
     if not response.ok:
         raise RuntimeError(
-            f"FLUX error: {response.status_code} "
-            f"{response.text[:1000]}"
+            f"FLUX image generation failed: "
+            f"{response.status_code}: {response.text[:1500]}"
         )
 
-    if response.headers.get("content-type", "").startswith("image/"):
+    if response.headers.get(
+        "content-type", ""
+    ).startswith("image/"):
+
         image_bytes = response.content
 
     else:
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                "Cloudflare returned an invalid image response"
+            ) from exc
+
         result = payload.get("result", payload)
 
         encoded = (
@@ -102,74 +108,48 @@ def generate_scene_image(scene, output):
 
         if not encoded:
             raise RuntimeError(
-                f"No image returned: {payload}"
+                f"No image found in Cloudflare response: {payload}"
             )
 
         image_bytes = base64.b64decode(encoded)
 
-    with Image.open(BytesIO(image_bytes)) as generated:
-        generated.convert("RGB").save(
-            output,
-            format="JPEG",
-            quality=94,
-        )
+    try:
+        with Image.open(BytesIO(image_bytes)) as generated:
+            generated.convert("RGB").save(
+                output,
+                format="JPEG",
+                quality=92,
+                optimize=True,
+            )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Invalid generated image for scene {scene.get('scene')}"
+        ) from exc
 
     print(f"IMAGE CREATED: {output}")
 
 
-def upload_image(image_path):
+def image_to_data_uri(image_path):
+    with Image.open(image_path) as img:
+        img = img.convert("RGB")
 
-    account_id, _ = get_credentials()
+        buffer = BytesIO()
 
-    endpoint = IMAGE_URL.format(account_id=account_id)
-
-    with open(image_path, "rb") as image_file:
-
-        response = requests.post(
-            endpoint,
-            headers=headers(),
-            files={
-                "file": (
-                    Path(image_path).name,
-                    image_file,
-                    "image/jpeg",
-                )
-            },
-            timeout=180,
+        img.save(
+            buffer,
+            format="JPEG",
+            quality=88,
+            optimize=True,
         )
 
-    if not response.ok:
-        raise RuntimeError(
-            "Cloudflare image upload failed: "
-            f"{response.status_code} "
-            f"{response.text[:1200]}"
-        )
+        encoded = base64.b64encode(
+            buffer.getvalue()
+        ).decode("utf-8")
 
-    payload = response.json()
-
-    if not payload.get("success"):
-        raise RuntimeError(
-            f"Image upload error: {payload}"
-        )
-
-    result = payload.get("result", {})
-    variants = result.get("variants", [])
-
-    if not variants:
-        raise RuntimeError(
-            "Cloudflare returned no public image URL. "
-            "Check Cloudflare Images delivery settings."
-        )
-
-    image_url = variants[0]
-
-    print("IMAGE UPLOADED")
-
-    return image_url
+    return f"data:image/jpeg;base64,{encoded}"
 
 
-def generate_ai_video(image_url, scene, output):
-
+def generate_ai_video(image_path, scene, output, duration):
     account_id, _ = get_credentials()
 
     description = str(
@@ -182,66 +162,79 @@ def generate_ai_video(image_url, scene, output):
 
     if not motion:
         motion = (
-            "Animate the existing scene naturally. "
-            "Create realistic character movement, "
-            "subtle environmental motion and cinematic "
-            "camera movement. Preserve the original "
-            "characters, clothing, environment and composition. "
-            "Make it look like a real horror movie scene."
+            "Animate this exact image into a realistic cinematic "
+            "horror movie shot. Make the characters move naturally. "
+            "Add realistic environmental movement, subtle body "
+            "motion, atmospheric movement and cinematic camera motion. "
+            "Preserve the original characters, faces, clothing, "
+            "objects and location. Do not create a slideshow. "
+            "The scene must look like real moving footage."
         )
 
     prompt = (
-        "Create a cinematic horror movie shot. "
-        + description
-        + ". "
-        + motion
-    )[:2000]
+        description + ". " + motion
+    )[:5000]
 
-    duration = int(
-        scene.get("video_duration", 5)
+    image_data = image_to_data_uri(image_path)
+
+    url = f"{BASE_URL}/{account_id}/ai/run"
+
+    payload = {
+        "model": VIDEO_MODEL,
+        "input": {
+            "prompt": prompt,
+            "image": image_data,
+            "duration": max(1, min(20, int(duration))),
+            "resolution": "720p",
+            "fps": 24,
+            "draft": False,
+            "save_audio": False,
+            "prompt_upsampling": True,
+        },
+    }
+
+    print(
+        f"GENERATING AI VIDEO FOR SCENE {scene.get('scene')}..."
     )
 
-    duration = max(1, min(15, duration))
-
-    endpoint = VIDEO_URL.format(account_id=account_id)
-
     response = requests.post(
-        endpoint,
-        headers={
-            **headers(),
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": VIDEO_MODEL,
-            "input": {
-                "prompt": prompt,
-                "image": {
-                    "url": image_url
-                },
-                "duration": duration,
-                "aspect_ratio": "9:16",
-                "resolution": "480p",
-            },
-        },
-        timeout=900,
+        url,
+        headers=get_headers(),
+        json=payload,
+        timeout=1200,
     )
 
     if not response.ok:
         raise RuntimeError(
-            "AI video generation failed: "
+            f"AI video generation failed: "
             f"HTTP {response.status_code}: "
-            f"{response.text[:1500]}"
+            f"{response.text[:2000]}"
         )
 
-    payload = response.json()
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise RuntimeError(
+            "Cloudflare returned an invalid video response"
+        ) from exc
 
-    result = payload.get("result", {})
+    if result.get("success") is False:
+        raise RuntimeError(
+            f"Cloudflare video error: "
+            f"{result.get('errors', result)}"
+        )
 
-    video_url = result.get("video")
+    video_result = result.get("result", {})
+
+    video_url = (
+        video_result.get("video")
+        if isinstance(video_result, dict)
+        else None
+    )
 
     if not video_url:
         raise RuntimeError(
-            f"No video returned by Cloudflare: {payload}"
+            f"No generated video URL found: {result}"
         )
 
     download_video(video_url, output)
@@ -250,7 +243,6 @@ def generate_ai_video(image_url, scene, output):
 
 
 def download_video(url, output):
-
     response = requests.get(
         url,
         stream=True,
@@ -259,11 +251,10 @@ def download_video(url, output):
 
     if not response.ok:
         raise RuntimeError(
-            f"Video download failed: {response.status_code}"
+            f"Video download failed: HTTP {response.status_code}"
         )
 
     with open(output, "wb") as file:
-
         for chunk in response.iter_content(
             chunk_size=1024 * 1024
         ):
@@ -273,9 +264,14 @@ def download_video(url, output):
     if not output.exists() or output.stat().st_size == 0:
         raise RuntimeError("Downloaded video is empty")
 
+    with open(output, "rb") as file:
+        if file.read(8)[4:8] != b"ftyp":
+            raise RuntimeError(
+                "Downloaded file does not appear to be an MP4 video"
+            )
+
 
 def run_command(command):
-
     result = subprocess.run(
         command,
         check=False,
@@ -286,12 +282,11 @@ def run_command(command):
 
     if result.returncode != 0:
         raise RuntimeError(
-            f"FFmpeg failed:\n{result.stderr[-3000:]}"
+            "Command failed:\n" + result.stderr[-4000:]
         )
 
 
 def get_audio_duration(audio):
-
     result = subprocess.check_output([
         "ffprobe",
         "-v", "error",
@@ -304,8 +299,7 @@ def get_audio_duration(audio):
 
 
 def create_scene_segment(video, audio, output):
-
-    duration = get_audio_duration(audio)
+    audio_duration = get_audio_duration(audio)
 
     run_command([
         "ffmpeg",
@@ -323,25 +317,25 @@ def create_scene_segment(video, audio, output):
             "fps=25,"
             "format=yuv420p"
         ),
-        "-t", str(duration),
+        "-t", str(audio_duration),
         "-c:v", "libx264",
         "-preset", "ultrafast",
         "-crf", "23",
         "-c:a", "aac",
         "-b:a", "128k",
         "-shortest",
+        "-movflags", "+faststart",
         str(output),
     ])
 
 
 def main():
-
     stories = sorted(
         Path("stories").glob("*.json")
     )
 
     if not stories:
-        raise FileNotFoundError("No story found")
+        raise FileNotFoundError("No story found in stories folder")
 
     story_file = stories[-1]
 
@@ -351,7 +345,9 @@ def main():
     scenes = story.get("scenes")
 
     if not isinstance(scenes, list) or not scenes:
-        raise ValueError("Story has no scenes")
+        raise ValueError(
+            "Story JSON must contain a non-empty scenes list"
+        )
 
     story_name = story_file.stem
 
@@ -365,10 +361,11 @@ def main():
     segments = []
 
     for scene in scenes:
-
         number = int(scene["scene"])
 
-        print(f"\nPROCESSING SCENE {number}")
+        print("\n" + "=" * 45)
+        print(f"PROCESSING SCENE {number}")
+        print("=" * 45)
 
         audio = audio_dir / f"scene_{number:02d}.mp3"
 
@@ -383,27 +380,27 @@ def main():
                 f"Missing audio: {audio}"
             )
 
-        # Step 1: Generate scene image.
+        # 1. Generate the scene image.
         generate_scene_image(scene, image)
 
-        # Step 2: Upload image to Cloudflare Images.
-        public_image_url = upload_image(image)
-
-        # Step 3: Generate a real AI video from the image.
+        # 2. Read audio duration.
         audio_duration = get_audio_duration(audio)
 
-        scene["video_duration"] = min(
-            15,
-            max(1, math.ceil(audio_duration))
+        # P-Video supports up to 20 seconds per generation.
+        video_duration = max(
+            1,
+            min(20, math.ceil(audio_duration))
         )
 
+        # 3. Generate a real AI video from the image.
         generate_ai_video(
-            public_image_url,
+            image,
             scene,
             ai_video,
+            video_duration,
         )
 
-        # Step 4: Add original scene audio.
+        # 4. Add the original scene audio.
         create_scene_segment(
             ai_video,
             audio,
@@ -414,11 +411,10 @@ def main():
 
         print(f"SCENE {number} COMPLETED")
 
-    # Step 5: Join all scenes.
+    # 5. Join all generated scene videos.
     concat_file = image_dir / "concat.txt"
 
     with open(concat_file, "w", encoding="utf-8") as file:
-
         for segment in segments:
             file.write(
                 f"file '{segment.resolve()}'\n"
@@ -433,13 +429,14 @@ def main():
         "-safe", "0",
         "-i", str(concat_file),
         "-c", "copy",
+        "-movflags", "+faststart",
         str(final_video),
     ])
 
-    print("\n" + "=" * 40)
+    print("\n" + "=" * 50)
     print("FINAL AI HORROR VIDEO CREATED")
-    print(final_video)
-    print("=" * 40)
+    print(f"VIDEO: {final_video}")
+    print("=" * 50)
 
 
 if __name__ == "__main__":
